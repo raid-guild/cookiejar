@@ -2,6 +2,8 @@
 
 Source: [raid-guild/cookiejar](https://github.com/raid-guild/cookiejar).
 
+Live app: [cookiejar.raidguild.org](https://cookiejar.raidguild.org).
+
 CookieJar is a spending desk for Safe Allowance Module transfers. Safe's normal m-of-n signers add approved spenders and set each spender's allowance in Safe. CookieJar records a wallet-signed spending reason in SQLite before asking the spender's wallet to submit the transfer. The app never holds private keys.
 
 ## Run locally
@@ -73,3 +75,7 @@ The Gnosis-specific signer procedure is on `/about`. In Transaction Builder, the
 ## Footer brand asset
 
 The Built by RaidGuild footer uses the unmodified official Moloch 800 crossed-swords symbol from https://www.brand.raidguild.org/assets/logos/symbol-m800.svg, linked from the official logo gallery at https://www.brand.raidguild.org/logos. The local asset is `public/raidguild-crossed-swords.svg`.
+
+## Portal registration
+
+A public, no-auth Portal module registration is prepared in `integrations/portal/module.json`; it still needs an authorized Portal editor/admin automation account to publish. Optional profile-attribution findings and registration steps are in `integrations/portal/README.md`. Portal signup is not required to use CookieJar.

@@ -1,0 +1,19 @@
+{
+  "name": "CookieJar",
+  "slug": "cookiejar",
+  "summary": "Spend from Safe token allowances, attach a wallet-signed reason to each payment, and manage personal jar bookmarks.",
+  "status": "prototype",
+  "category": "ops",
+  "visibility": "public",
+  "enabled": true,
+  "featured": false,
+  "moduleKind": "external",
+  "authMode": "none",
+  "entryRoute": "https://cookiejar.raidguild.org",
+  "specURL": "https://cookiejar.raidguild.org/about",
+  "repositoryURL": "https://github.com/raid-guild/cookiejar",
+  "includeEmailInLaunch": false,
+  "includeRolesInLaunch": false,
+  "includeWalletsInLaunch": false,
+  "includeCredentialsInLaunch": false
+}

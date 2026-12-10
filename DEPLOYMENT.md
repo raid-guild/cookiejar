@@ -1,6 +1,8 @@
 # CookieJar Railway deployment
 
-Live URL: https://cookiejar-production.up.railway.app
+Live URL: https://cookiejar.raidguild.org
+
+Railway service domain: https://cookiejar-production.up.railway.app
 
 - Project: `91ce093b-1fed-44da-8dc2-ae88e0031d10` (RaidGuild Playground)
 - Environment: `production` / `dbcd38e4-6d53-4129-88af-e431d2fd68f3`
@@ -23,3 +25,5 @@ Per-jar administration is available at `/jar/:network/:safe/admin`; `/demo/admin
 The final deployed admin reader was checked against the example Gnosis Safe through public RPC from Railway: Safe v1.5.0, threshold 2 with 3 owners, approved module disabled, no delegates, complete enumeration. The admin-state and batch-preparation APIs reject signed-out requests with 401.
 
 Footer update: shared Built by RaidGuild credit on the app, About, and Admin pages uses the unmodified official crossed-swords SVG from the RaidGuild brand gallery. Live SVG hash matched the local official asset; build and TypeScript checks passed.
+
+Canonical domain update: Railway custom domain `cookiejar.raidguild.org` is active. Production `APP_ORIGIN` is `https://cookiejar.raidguild.org`; canonical-domain protected requests return 200 with Secure cookie flags. The previous Railway origin is no longer the allowed origin for browser mutations.
