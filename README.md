@@ -85,3 +85,14 @@ CookieJar is registered as a public, no-auth prototype in Portal, with a thumbna
 A current Safe owner can stage and prepare the allowance batch, select **Queue in Safe**, review the Safe, network, nonce and calls, then sign the Safe transaction in their connected wallet. CookieJar sends the signed proposal to the Safe Queue Service. The remaining Safe owners approve and execute it in Safe. JSON download and Transaction Builder import remain available as a fallback. Direct queueing supports Safe v1.3–v1.5 on the four configured networks. The server uses the official MultiSendCallOnly deployment for multiple calls and compares the EIP-712 transaction hash with the Safe contract before asking for a signature. The queue draft expires after ten minutes.
 
 The Safe Queue Service accepts anonymous API access with lower rate limits. For production volume, configure a server-only `SAFE_API_KEY`. No signing key is held by CookieJar.
+
+## Optional supporter pass
+
+The About page links to the canonical [CookieJar supporter pass](https://raidguild-commerce-production.up.railway.app/products/cookiejar-supporter-pass). This is an informational link only: CookieJar does not read payment state, issue claims, or display purchase/profile badges. Purchase is optional and never gates use.
+
+Future badge integration must keep two independent informational states:
+
+- **Portal profile:** consented, currently verified public wallet association, independent of purchase. Remove when verification is lost.
+- **CookieJar supporter:** active, claimed purchase, verified through a bounded, authenticated Commerce status contract. Invalidate cached state on refunds or claim changes; remove the badge after refund or loss of the active claim.
+
+Neither badge changes Safe permissions, voting, or CookieJar functionality. Acceptance: guests can use CookieJar without purchase; an opted-in verified profile can show its Portal badge without buying; an active claimed purchase can show the supporter badge independently. These badge features are not active yet.
