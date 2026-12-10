@@ -8,6 +8,7 @@ import { verifyMessage, parseUnits, isHex } from 'viem';
 import { NETWORKS, MODULE, address, network } from './config.js';
 import { inspect as inspectChain, isOwner as isOwnerChain, verifyHash as verifyHashChain } from './chain.js';
 import { readAdminState, prepareAdminBatch, AdminAccessError } from './admin.js';
+import { buildQueuedTransaction, getNextNonce, getQueuedHash, matchesQueueTransaction, queueRequest, queueUrl, verifyQueueSignature } from './queue.js';
 
 function checkedOrigin(value){
   let url;try{url=new URL(value);}catch{throw new Error('APP_ORIGIN must be an exact http(s) origin');}
@@ -15,7 +16,7 @@ function checkedOrigin(value){
   if(url.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(url.hostname))throw new Error('Nonlocal APP_ORIGIN requires HTTPS');
   return url;
 }
-export function createApp({databasePath=resolve('data/spend.sqlite'), origin=process.env.APP_ORIGIN||'http://127.0.0.1:5173', staticDirectory=null, inspectFn=inspectChain, isOwnerFn=isOwnerChain, verifyHashFn=verifyHashChain, adminReadFn=readAdminState, adminPrepareFn=prepareAdminBatch}={}) {
+export function createApp({databasePath=resolve('data/spend.sqlite'), origin=process.env.APP_ORIGIN||'http://127.0.0.1:5173', staticDirectory=null, inspectFn=inspectChain, isOwnerFn=isOwnerChain, verifyHashFn=verifyHashChain, adminReadFn=readAdminState, adminPrepareFn=prepareAdminBatch, queueBuildFn=buildQueuedTransaction, queueNextNonceFn=getNextNonce, queueGetFn=getQueuedHash, queuePostFn=queueRequest}={}) {
 const originUrl=checkedOrigin(origin);
 const app=express(), inspect=inspectFn, isOwner=isOwnerFn, verifyHash=verifyHashFn;
 mkdirSync(dirname(databasePath),{recursive:true});
@@ -28,10 +29,12 @@ CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, account TEXT NOT NULL, ch
 CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, chain_id INTEGER NOT NULL, safe_address TEXT NOT NULL, module_address TEXT NOT NULL, token_address TEXT NOT NULL, spender TEXT NOT NULL, recipient TEXT NOT NULL, amount_units TEXT NOT NULL, reason TEXT NOT NULL, nonce TEXT NOT NULL, message TEXT NOT NULL, signature TEXT NOT NULL, status TEXT NOT NULL, tx_hash TEXT, error TEXT, created_at INTEGER NOT NULL, confirmed_at INTEGER, UNIQUE(chain_id,tx_hash));
 CREATE INDEX IF NOT EXISTS record_scope ON records(chain_id,safe_address,spender,created_at DESC);
 CREATE TABLE IF NOT EXISTS jars(id TEXT PRIMARY KEY, account TEXT NOT NULL, chain_id INTEGER NOT NULL, safe_address TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE(account,chain_id,safe_address));
-CREATE INDEX IF NOT EXISTS jars_account ON jars(account,updated_at DESC);`);
+CREATE INDEX IF NOT EXISTS jars_account ON jars(account,updated_at DESC);
+CREATE TABLE IF NOT EXISTS admin_queue_drafts(id TEXT PRIMARY KEY, account TEXT NOT NULL, chain_id INTEGER NOT NULL, safe_address TEXT NOT NULL, fingerprint TEXT NOT NULL, changes_json TEXT NOT NULL, options_json TEXT NOT NULL, calls_json TEXT NOT NULL, tx_json TEXT NOT NULL, tx_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'prepared', created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS admin_queue_scope ON admin_queue_drafts(account,created_at DESC);`);
 const now=()=>Date.now(), hash=s=>createHash('sha256').update(s).digest('hex');
 const attempts=new Map();
-function prune(){const time=now();for(const table of ['challenges','sessions','drafts'])db.prepare(`DELETE FROM ${table} WHERE expires_at<?`).run(time);for(const [ip,item] of attempts)if(item.until<time)attempts.delete(ip);}
+function prune(){const time=now();for(const table of ['challenges','sessions','drafts'])db.prepare(`DELETE FROM ${table} WHERE expires_at<?`).run(time);db.prepare("DELETE FROM admin_queue_drafts WHERE expires_at<? AND status='prepared'").run(time);db.prepare('DELETE FROM admin_queue_drafts WHERE created_at<?').run(time-7*86400000);for(const [ip,item] of attempts)if(item.until<time)attempts.delete(ip);}
 app.disable('x-powered-by');
 app.use(express.json({limit:'12kb'}));
 app.use((req,res,next)=>{ if(['POST','PUT','PATCH','DELETE'].includes(req.method)&&req.get('Origin')!==origin) return res.status(403).json({error:'Request origin is not allowed'}); next(); });
@@ -52,6 +55,45 @@ app.patch('/api/jars/:id',requireSession,wrap(async(req,res)=>{const name=jarNam
 app.delete('/api/jars/:id',requireSession,(req,res)=>{const change=db.prepare('DELETE FROM jars WHERE id=? AND account=?').run(req.params.id,req.account).changes;if(!change)return res.status(404).json({error:'Jar not found'});res.json({ok:true});});
 app.get('/api/admin/state',requireSession,wrap(async(req,res)=>{const n=network(req.query.chainId),safe=address(req.query.safe);const state=await adminReadFn(n.chainId,safe,req.account);if(!state.owners?.some(o=>o.toLowerCase()===req.account))return res.status(403).json({error:'This wallet is not a current Safe owner'});res.json({state});}));
 app.post('/api/admin/prepare',requireSession,wrap(async(req,res)=>{const n=network(req.body?.chainId),safe=address(req.body?.safe);const state=await adminReadFn(n.chainId,safe,req.account);if(!state.owners?.some(o=>o.toLowerCase()===req.account))return res.status(403).json({error:'This wallet is not a current Safe owner'});if(typeof req.body?.fingerprint!=='string'||state.fingerprint!==req.body.fingerprint)return res.status(409).json({error:'Safe configuration changed. Refresh onchain state and review the changes again.'});const result=await adminPrepareFn(state,req.body?.changes,{acknowledgeReactivation:req.body?.acknowledgeReactivation===true,enableModule:req.body?.enableModule===undefined?false:req.body.enableModule});res.json(result);}));
+app.post('/api/admin/queue/prepare',requireSession,wrap(async(req,res)=>{
+  prune();const n=network(req.body?.chainId),safe=address(req.body?.safe),state=await adminReadFn(n.chainId,safe,req.account);
+  if(!state.owners?.some(o=>o.toLowerCase()===req.account))return res.status(403).json({error:'This wallet is not a current Safe owner'});
+  if(state.fingerprint!==req.body?.fingerprint)return res.status(409).json({error:'Safe configuration changed. Refresh and review again.'});
+  const recent=db.prepare('SELECT COUNT(*) AS count FROM admin_queue_drafts WHERE account=? AND created_at>?').get(req.account,now()-600000).count;
+  if(recent>=10)return res.status(429).json({error:'Too many queue drafts; try again in a few minutes'});
+  const options={acknowledgeReactivation:req.body?.acknowledgeReactivation===true,enableModule:req.body?.enableModule===undefined?false:req.body.enableModule};
+  const result=await adminPrepareFn(state,req.body?.changes,options);
+  const built=await queueBuildFn(state,result.batch),id=randomUUID(),created=now(),expires=created+10*60000;
+  db.prepare('INSERT INTO admin_queue_drafts(id,account,chain_id,safe_address,fingerprint,changes_json,options_json,calls_json,tx_json,tx_hash,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(id,req.account,n.chainId,safe,state.fingerprint,JSON.stringify(req.body.changes),JSON.stringify(options),JSON.stringify(result.batch.transactions),JSON.stringify(built.tx),built.hash,expires,created);
+  res.json({id,hash:built.hash,nonce:built.tx.nonce,typedData:built.typedData,expiresAt:expires,summary:result.summary,queueUrl:queueUrl(n.chainId,safe)});
+}));
+app.post('/api/admin/queue/propose',requireSession,wrap(async(req,res)=>{
+  const draft=db.prepare('SELECT * FROM admin_queue_drafts WHERE id=? AND account=?').get(req.body?.id,req.account);
+  if(!draft)return res.status(404).json({error:'Queue draft not found'});
+  if(draft.status==='queued')return res.json({hash:draft.tx_hash,queueUrl:queueUrl(draft.chain_id,draft.safe_address),status:'queued'});
+  if(draft.status==='submitting'){const found=await queueGetFn(draft.tx_hash);if(found){if(!matchesQueueTransaction(found,draft))throw new Error('Safe queue response did not match the reviewed transaction');db.prepare("UPDATE admin_queue_drafts SET status='queued' WHERE id=?").run(draft.id);return res.json({hash:draft.tx_hash,queueUrl:queueUrl(draft.chain_id,draft.safe_address),status:'queued'});}if(now()-draft.created_at<120000)return res.status(409).json({error:'Queue submission is still in progress; check again shortly'});db.prepare("UPDATE admin_queue_drafts SET status='prepared' WHERE id=? AND status='submitting'").run(draft.id);}
+  if(draft.expires_at<=now())return res.status(409).json({error:'Queue review expired; prepare a new draft'});
+  const state=await adminReadFn(draft.chain_id,draft.safe_address,req.account);
+  if(!state.owners?.some(o=>o.toLowerCase()===req.account))return res.status(403).json({error:'Wallet is no longer a Safe owner'});
+  if(state.fingerprint!==draft.fingerprint)return res.status(409).json({error:'Safe configuration changed; review the batch again'});
+  const result=await adminPrepareFn(state,JSON.parse(draft.changes_json),JSON.parse(draft.options_json));
+  if(JSON.stringify(result.batch.transactions)!==draft.calls_json)return res.status(409).json({error:'Safe calls changed; review the batch again'});
+  const tx=JSON.parse(draft.tx_json);
+  await verifyQueueSignature(draft.chain_id,draft.safe_address,tx,req.body?.signature,req.account);
+  const existing=await queueGetFn(draft.tx_hash);
+  if(existing){if(!matchesQueueTransaction(existing,draft))throw new Error('Safe queue returned an unrelated transaction');db.prepare("UPDATE admin_queue_drafts SET status='queued' WHERE id=?").run(draft.id);return res.json({hash:draft.tx_hash,queueUrl:queueUrl(draft.chain_id,draft.safe_address),status:'queued'});}
+  const next=await queueNextNonceFn(draft.chain_id,draft.safe_address);
+  if(BigInt(next)>BigInt(tx.nonce))return res.status(409).json({error:'Safe queue nonce changed; prepare and sign a new review'});
+  if(BigInt(next)<BigInt(tx.nonce))return res.status(409).json({error:'Safe queue changed; prepare and sign a new review'});
+  const claiming=db.prepare("UPDATE admin_queue_drafts SET status='submitting' WHERE id=? AND status='prepared'").run(draft.id).changes;
+  if(!claiming)return res.status(409).json({error:'Queue submission is already in progress; check again shortly'});
+  let posted;
+  try{posted=await queuePostFn('',{method:'POST',body:{chainId:draft.chain_id,safe:draft.safe_address,...tx,signatures:[req.body.signature],originName:'CookieJar',originUrl:origin}});}
+  catch(e){let found=null;try{found=await queueGetFn(draft.tx_hash);}catch{}if(!found){db.prepare("UPDATE admin_queue_drafts SET status='prepared' WHERE id=?").run(draft.id);throw e;}posted=found;}
+  if(!matchesQueueTransaction(posted,draft)){db.prepare("UPDATE admin_queue_drafts SET status='prepared' WHERE id=?").run(draft.id);throw new Error('Safe queue response did not match the reviewed transaction');}
+  db.prepare("UPDATE admin_queue_drafts SET status='queued' WHERE id=?").run(draft.id);
+  res.json({hash:draft.tx_hash,queueUrl:queueUrl(draft.chain_id,draft.safe_address),status:'queued'});
+}));
 app.get('/api/allowance',requireSession,wrap(async(req,res)=>{const s=address(req.query.safe),n=network(req.query.chainId);res.json(await inspect(n.chainId,s,req.account));}));
 function reasonValue(x){if(typeof x!=='string')throw new Error('A reason is required');const r=x.trim();if(r.length<3||r.length>500)throw new Error('Reason must be 3–500 characters');return r;}
 function amountValue(x){if(typeof x!=='string'||!/^\d{1,23}(\.\d{1,6})?$/.test(x))throw new Error('Enter a positive USDC amount with up to 6 decimals');const v=parseUnits(x,6);if(v<=0n||v>=(1n<<96n))throw new Error('Amount is outside the supported range');return v;}
@@ -103,7 +145,7 @@ if(staticDirectory){
   app.get(/^\/$|^\/about$|^\/demo(?:\/admin)?$|^\/jar\/.*$/,(_,res)=>{res.setHeader('Cache-Control','no-store');res.sendFile(index);});
 }
 app.use((req,res)=>res.status(404).type('text/plain').send('Not found'));
-app.use((err,req,res,next)=>{const msg=err instanceof Error?err.message:'Request failed';const code=err instanceof AdminAccessError?403:/Invalid|invalid|does not match|Unsupported|expired|required|exceeds|changed|not found|already|outside|low|version|not deployed|not enabled|not active|Jar name|delegate|allowance|spending change|spender|module|token|pagination|Policy list|Token list|configuration preparation|Safe version|onchain changes|reactivat/.test(msg)?400:500;res.status(code).json({error:code===500?'Unable to complete request; check API and RPC connectivity':msg});});
+app.use((err,req,res,next)=>{const msg=err instanceof Error?err.message:'Request failed';const code=err instanceof AdminAccessError?403:err.status===429?429:err.status===409?409:err.status===422?422:err.status===404?404:err.status&&err.status>=500?503:/Invalid|invalid|does not match|Unsupported|expired|required|exceeds|changed|not found|already|outside|low|version|not deployed|not enabled|not active|Jar name|delegate|allowance|spending change|spender|module|token|pagination|Policy list|Token list|configuration preparation|Safe version|onchain changes|reactivat|Safe queue|MultiSend|Direct queueing|No calls|Owner signature|Queue review|Safe calls/.test(msg)?400:500;res.status(code).json({error:code===500?'Unable to complete request; check API and RPC connectivity':msg});});
 return {app,db,prune};
 }
 if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {

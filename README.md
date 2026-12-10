@@ -79,3 +79,9 @@ The Built by RaidGuild footer uses the unmodified official Moloch 800 crossed-sw
 ## Portal registration
 
 CookieJar is registered as a public, no-auth prototype in Portal, with a thumbnail matching the app's 1200x630 unfurl image. Registration metadata is in `integrations/portal/registration.json`; the reusable payload is in `integrations/portal/module.json`. Optional profile-attribution findings and registration steps are in `integrations/portal/README.md`. Profile handoff is not enabled, and Portal signup is not required to use CookieJar.
+
+### Queue in Safe
+
+A current Safe owner can stage and prepare the allowance batch, select **Queue in Safe**, review the Safe, network, nonce and calls, then sign the Safe transaction in their connected wallet. CookieJar sends the signed proposal to the Safe Queue Service. The remaining Safe owners approve and execute it in Safe. JSON download and Transaction Builder import remain available as a fallback. Direct queueing supports Safe v1.3–v1.5 on the four configured networks. The server uses the official MultiSendCallOnly deployment for multiple calls and compares the EIP-712 transaction hash with the Safe contract before asking for a signature. The queue draft expires after ten minutes.
+
+The Safe Queue Service accepts anonymous API access with lower rate limits. For production volume, configure a server-only `SAFE_API_KEY`. No signing key is held by CookieJar.
