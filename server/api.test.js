@@ -9,7 +9,7 @@ import { createApp } from './index.js';
 import { MODULE, network } from './config.js';
 const ORIGIN='http://127.0.0.1:5173',SAFE='0x1111111111111111111111111111111111111111',TO='0x3333333333333333333333333333333333333333',HASH='0x'+'a'.repeat(64);
 const a=privateKeyToAccount('0x'+'1'.repeat(64)),b=privateKeyToAccount('0x'+'2'.repeat(64)),owner=privateKeyToAccount('0x'+'3'.repeat(64));
-function setup(){const dir=mkdtempSync(join(tmpdir(),'cookiejar-test-'));const mockInspect=async(id,safe,delegate)=>({chainId:id,safe,spender:delegate,token:network(id).usdc,module:MODULE,delegateRegistered:true,remaining:'100000000',balance:'100000000',nonce:'3'});const {app,db}=createApp({databasePath:join(dir,'db.sqlite'),origin:ORIGIN,inspectFn:mockInspect,isOwnerFn:async(id,safe,account)=>account===owner.address.toLowerCase(),verifyHashFn:async()=>({status:'confirmed'})});return {app,db,cleanup:()=>{db.close();rmSync(dir,{recursive:true,force:true});}};}
+function setup(inspectFn){const dir=mkdtempSync(join(tmpdir(),'cookiejar-test-'));const mockInspect=async(id,safe,delegate)=>({chainId:id,safe,spender:delegate,token:network(id).usdc,module:MODULE,delegateRegistered:true,remaining:'100000000',balance:'100000000',nonce:'3'});const {app,db}=createApp({databasePath:join(dir,'db.sqlite'),origin:ORIGIN,inspectFn:inspectFn||mockInspect,isOwnerFn:async(id,safe,account)=>account===owner.address.toLowerCase(),verifyHashFn:async()=>({status:'confirmed'})});return {app,db,cleanup:()=>{db.close();rmSync(dir,{recursive:true,force:true});}};}
 async function login(app,wallet){const q=await request(app).post('/api/auth/challenge').set('Origin',ORIGIN).send({account:wallet.address});assert.equal(q.status,200);const signature=await wallet.signMessage({message:q.body.message});const r=await request(app).post('/api/auth/verify').set('Origin',ORIGIN).send({id:q.body.id,signature});assert.equal(r.status,200);return r.headers['set-cookie'][0].split(';')[0];}
 async function draft(app,wallet,cookie,reason='Payroll reimbursement'){const q=await request(app).post('/api/drafts').set('Origin',ORIGIN).set('Cookie',cookie).send({chainId:1,safe:SAFE,recipient:TO,amount:'5.25',reason});assert.equal(q.status,200);return q.body;}
 async function record(app,wallet,cookie){const d=await draft(app,wallet,cookie);const signature=await wallet.signMessage({message:d.message});const r=await request(app).post('/api/records').set('Origin',ORIGIN).set('Cookie',cookie).send({id:d.id,signature});assert.equal(r.status,200);return r.body;}
@@ -40,3 +40,25 @@ test('My Jars require a wallet and keep names personal across networks',async()=
 }finally{cleanup();}});
 test('My Jars rejects invalid inputs and mutation origins',async()=>{const {app,cleanup}=setup();try{const cookie=await login(app,a);const save=(payload,origin=ORIGIN)=>request(app).post('/api/jars').set('Origin',origin).set('Cookie',cookie).send(payload);for(const payload of [{chainId:42161,safe:SAFE,name:'x'},{chainId:100,safe:'bad',name:'x'},{chainId:100,safe:SAFE,name:' '},{chainId:100,safe:SAFE,name:'x'.repeat(81)}])assert.equal((await save(payload)).status,400);assert.equal((await save({chainId:100,safe:SAFE,name:'x'},'https://evil.test')).status,403);assert.equal((await request(app).get('/api/jars').set('Cookie',cookie)).body.jars.length,0);}finally{cleanup();}});
 test('My Jars persist when the local SQLite database reopens',async()=>{const dir=mkdtempSync(join(tmpdir(),'cookiejar-reopen-')),databasePath=join(dir,'db.sqlite');let first=createApp({databasePath,origin:ORIGIN});try{const cookie=await login(first.app,a);assert.equal((await request(first.app).post('/api/jars').set('Origin',ORIGIN).set('Cookie',cookie).send({chainId:100,safe:SAFE,name:'Operations'})).status,201);first.db.close();const second=createApp({databasePath,origin:ORIGIN});try{const jars=await request(second.app).get('/api/jars').set('Cookie',cookie);assert.deepEqual(jars.body.jars.map(j=>j.name),['Operations']);}finally{second.db.close();}}finally{try{first.db.close();}catch{}rmSync(dir,{recursive:true,force:true});}});
+
+test('unapproved wallet can read jar balance but not spend or see another wallet history',async()=>{
+ const inspectFn=async(id,safe,delegate)=>({chainId:id,safe,spender:delegate,token:network(id).usdc,module:MODULE,delegateRegistered:delegate===a.address.toLowerCase(),limit:delegate===a.address.toLowerCase()?'50000000':'0',remaining:delegate===a.address.toLowerCase()?'50000000':'0',balance:'123000000',nonce:'3'});
+ const {app,cleanup}=setup(inspectFn);
+ try{
+  const approved=await login(app,a),visitor=await login(app,b);
+  const ownRecord=await record(app,a,approved);
+  const view=await request(app).get(`/api/allowance?chainId=1&safe=${SAFE}`).set('Cookie',visitor);
+  assert.equal(view.status,200);
+  assert.equal(view.body.balance,'123000000');
+  assert.equal(view.body.delegateRegistered,false);
+  const blocked=await request(app).post('/api/drafts').set('Origin',ORIGIN).set('Cookie',visitor).send({chainId:1,safe:SAFE,recipient:TO,amount:'1',reason:'Test reason'});
+  assert.equal(blocked.status,400);
+  const history=await request(app).get(`/api/history?chainId=1&safe=${SAFE}`).set('Cookie',visitor);
+  assert.equal(history.status,200);
+  assert.equal(history.body.owner,false);
+  assert.deepEqual(history.body.records,[]);
+  assert.equal(ownRecord.spender.toLowerCase(),a.address.toLowerCase());
+  assert.equal((await request(app).get(`/api/allowance?chainId=1&safe=${SAFE}`)).status,401);
+  assert.equal((await request(app).get(`/api/history?chainId=1&safe=${SAFE}`)).status,401);
+ }finally{cleanup();}
+});

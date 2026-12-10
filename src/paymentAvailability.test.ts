@@ -52,8 +52,8 @@ test('fresh revocation blocks before wallet requests even if an old allowance ha
   await assert.rejects(async () => {
     await preflightPayment(async () => allowance({ delegateRegistered: false, remaining: '40000000' }), () => {}, a => { shown = a; }, '10', 'USDC.e');
     walletRequests++;
-  }, /no longer an approved spender/);
+  }, /not an approved spender/);
   assert.equal(walletRequests, 0);
   assert.equal(paymentAvailability(shown, '10', 'USDC.e').kind, 'notApproved');
-  await assert.rejects(preflightPayment(async () => allowance({ limit: '0', remaining: '40000000' }), () => {}, () => {}, '10', 'USDC.e'), /no longer has an allowance/);
+  await assert.rejects(preflightPayment(async () => allowance({ limit: '0', remaining: '40000000' }), () => {}, () => {}, '10', 'USDC.e'), /has no allowance/);
 });

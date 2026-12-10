@@ -32,8 +32,8 @@ export function paymentAvailability(allowance: SpendableAllowance | null, amount
   const units = parseUnits(amount, 6);
   if (units <= 0n) return { kind: 'invalid', message: 'Enter a positive amount with up to six decimals.' };
   if (!allowance) return { kind: 'invalid', message: 'Refresh Safe to load your allowance.' };
-  if (!allowance.delegateRegistered) return { kind: 'notApproved', message: 'This wallet is no longer an approved spender for this Safe. Ask the Safe signers to add it again.' };
-  if (BigInt(allowance.limit) === 0n) return { kind: 'noAllowance', message: 'This wallet no longer has an allowance on this Safe. Ask the Safe signers to renew it.' };
+  if (!allowance.delegateRegistered) return { kind: 'notApproved', message: 'This wallet is not an approved spender for this Safe. Ask the Safe signers to add it.' };
+  if (BigInt(allowance.limit) === 0n) return { kind: 'noAllowance', message: 'This wallet has no allowance on this Safe. Ask the Safe signers to configure one.' };
   if (allowanceUsed(allowance)) return { kind: 'exhausted', message: usedAllowanceMessage(allowance, symbol) };
   if (units > BigInt(allowance.remaining)) return { kind: 'overAllowance', message: `Only ${formatUnits(BigInt(allowance.remaining), 6)} ${symbol} remains in this allowance.` };
   if (units > BigInt(allowance.balance)) return { kind: 'overBalance', message: `The Safe has ${formatUnits(BigInt(allowance.balance), 6)} ${symbol} available.` };
