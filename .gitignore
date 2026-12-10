@@ -1,0 +1,17 @@
+node_modules/
+dist/
+data/*
+!data/.gitkeep
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.log
+.railway/
+coverage/
+.DS_Store
+work/
+outputs/

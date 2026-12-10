@@ -1,0 +1,75 @@
+# CookieJar
+
+Source: [raid-guild/cookiejar](https://github.com/raid-guild/cookiejar).
+
+CookieJar is a spending desk for Safe Allowance Module transfers. Safe's normal m-of-n signers add approved spenders and set each spender's allowance in Safe. CookieJar records a wallet-signed spending reason in SQLite before asking the spender's wallet to submit the transfer. The app never holds private keys.
+
+## Run locally
+
+Requires Node 20+. Install dependencies once, then start the API and Vite in separate terminals:
+
+```sh
+npm ci
+npm run api
+npm run dev
+```
+
+Open `http://127.0.0.1:5173/` for the real app, `/demo` for illustrative data with no wallet or database access, and `/about` for setup guidance. `/jar/gnosis/0x…` opens a specific Safe in real mode. The root page can recall your last selected network and Safe from that browser, but does not silently load an allowance.
+
+## One-process deployment
+
+```sh
+npm ci
+npm run build
+PORT=4173 npm start
+```
+
+`npm start` serves the built app and `/api` from one Express process. Before binding to a nonlocal `HOST`, set an exact `APP_ORIGIN` (for example `https://cookiejar.example.org`) and put TLS in front of Node. Nonlocal origins must use HTTPS; session cookies get `Secure` on HTTPS. `DATABASE_PATH` can point to a durable SQLite file; the default is `data/spend.sqlite` relative to the working directory. The server uses WAL and a busy timeout. Back up the database if signed records matter. No separate database service is needed.
+
+`GET /api/health` checks database availability without exposing records. The server accepts browser writes only from the configured origin, and expires login challenges, sessions, and unused drafts. The environment examples are in `.env.example`. Only bind `HOST=0.0.0.0` when you are ready to expose the app behind your TLS endpoint; local development binds to loopback.
+
+Shareable links contain only the network and Safe address. Names in **My Jars** are personal to the wallet that signed in and are saved in this CookieJar instance's SQLite database. On localhost, links work only on the computer running the app; a deployed app can share its own public origin. Saving a jar is a bookmark operation and grants no spending access.
+
+## Safe setup and compatibility
+
+The configured networks are Ethereum USDC, Gnosis **USDC.e**, Optimism USDC, and Base USDC. Gnosis USDC.e differs from legacy bridged USDC. Contract addresses live in `server/config.js`. The approved Allowance Module v1.0.0 address is `0x691f59471bfd2b7d639dcf74671a2d648ed1e331` from Safe's [module changelog](https://github.com/safe-fndn/safe-modules/blob/main/modules/allowances/CHANGELOG.md). The app checks deployed code, module version, Safe-enabled status, token decimals, and the connected wallet's delegate allowance before live spending. Safe's standard spending-limit UI may enable a different module version; check the enabled address and version before using this app. Existing older modules are rejected.
+
+For a 100 USDC/day policy, the Safe signers add each approved spender, select the exact configured token, set 100 USDC, and choose a 1,440-minute reset. CookieJar shows the actual onchain limit rather than assuming it. Each spender needs network gas to submit a transfer. The first version supports injected EOA wallets, one configured token per network, and no gas reimbursement. Smart-contract delegates, WalletConnect, and alternate USDC variants are not implemented.
+
+The `/about` page links to a Gnosis Safe example. It is only a link; it is not automatically saved or configured. The `/about` walkthrough explains how signers can configure that or another Gnosis Safe; check its live module, allowance, and balance before spending.
+
+Reasons are required inside CookieJar, stored with a wallet signature, and verified against onchain transaction details. Someone can bypass the reason ledger by calling the Allowance Module directly. Direct module transfers are therefore outside CookieJar's recorded activity.
+
+## Checks
+
+```sh
+npm test
+npx tsc --noEmit
+npm run build
+npm run check:networks
+```
+
+`check:networks` only reads public RPCs for chain ID, module code/version, token code, and token decimals. It never connects a wallet or sends a transaction. Live transfer submission still requires a funded test Safe and a person to approve it in their wallet; no transfer was made while building this app.
+
+## Railway deployment
+
+The repository includes a multi-stage Node 22 `Dockerfile` and `railway.json`. Railway builds the frontend and installs production Node dependencies (including native `better-sqlite3`) inside the image. It runs one Express process for the app and API. Keep **one replica** while using a single SQLite volume.
+
+Attach a persistent Railway volume at `/data`. Configure these service variables:
+
+```text
+HOST=0.0.0.0
+NODE_ENV=production
+DATABASE_PATH=/data/cookiejar.sqlite
+APP_ORIGIN=https://cookiejar-production.up.railway.app
+```
+
+Railway sets `PORT` for the service; the current service uses `PORT=8080`. `APP_ORIGIN` must exactly match the public browser origin, with no trailing slash or path. On HTTPS, CookieJar sets `Secure` on session cookies. The volume is mounted at runtime, so database files must not be created during the build. Railway mounts `/data` as root; the image runs as root to write there. The `.dockerignore` and `.railwayignore` exclude local databases, credentials, and generated artifacts from upload.
+
+Open `/api/health` after deployment, then `/about` and a jar link. A green health check confirms the Node server and SQLite connection, not Safe-module compatibility or a successful live transfer. Run `npm run check:networks` for a read-only check of the four configured public RPCs. Before any real spend, use **Load Safe** with an approved wallet and verify the actual allowance. No real transfer was performed during development.
+
+The Gnosis-specific signer procedure is on `/about`. In Transaction Builder, the Safe itself calls `enableModule(address)` if needed, then calls the approved module’s `addDelegate(address)` and `setAllowance(address,address,uint96,uint16,uint32)` for each spender. For 100 USDC.e per 1,440-minute period, the base-unit amount is `100000000`, the USDC.e address is `0x2a22f9c3b484c3629090feed35f17ff8f88f76f0`, and reset base is `0`. Each action has native value `0` and operation `CALL`; the Safe threshold signs and executes the batch. Check that Safe's standard spending-limit UI enabled the exact compatible v1.0.0 module address before using it with CookieJar.
+
+## Footer brand asset
+
+The Built by RaidGuild footer uses the unmodified official Moloch 800 crossed-swords symbol from https://www.brand.raidguild.org/assets/logos/symbol-m800.svg, linked from the official logo gallery at https://www.brand.raidguild.org/logos. The local asset is `public/raidguild-crossed-swords.svg`.
