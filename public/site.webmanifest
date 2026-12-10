@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "CookieJar",
+  "short_name": "CookieJar",
+  "description": "Spend from Safe allowances and attach a wallet-signed reason to each payment. Built by RaidGuild.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "browser",
+  "lang": "en",
+  "theme_color": "#111111",
+  "background_color": "#f2f1ed",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
