@@ -15,6 +15,28 @@ const tx={hash:H,from:B,to:MODULE,input:makeInput()};
 const receipt={transactionHash:H,status:'success',logs:[eventLog,transferLog]};
 test('valid typed transfer confirms only after two blocks',async()=>{assert.deepEqual(await verifyObserved({record:rec,tx,receipt,confirmations:2}),{status:'confirmed'});assert.deepEqual(await verifyObserved({record:rec,tx,receipt,confirmations:1}),{status:'confirming'});});
 test('nonce race invalidates typed signature and rejects mismatched event',async()=>{assert.equal((await verifyObserved({record:{...rec,nonce:'4'},tx,receipt,confirmations:2})).status,'failed');const wrong=await signer.signTypedData(typedTransfer({...rec,nonce:'4'}));assert.equal((await verifyObserved({record:rec,tx:{...tx,input:makeInput(wrong)},receipt,confirmations:2})).status,'failed');});
-test('rejects unrelated transaction sender, target, amount and empty signature',async()=>{for(const altered of [{from:A},{to:C},{input:makeInput(sig,4000000n)},{input:makeInput('0x')}]){assert.equal((await verifyObserved({record:rec,tx:{...tx,...altered},receipt,confirmations:2})).status,'failed');}});
+test('rejects unrelated transaction sender, target, amount and malformed signature',async()=>{for(const altered of [{from:A},{to:C},{input:makeInput(sig,4000000n)},{input:makeInput('0x12')}]){assert.equal((await verifyObserved({record:rec,tx:{...tx,...altered},receipt,confirmations:2})).status,'failed');}});
 test('requires module and token events including nonce',async()=>{assert.equal((await verifyObserved({record:rec,tx,receipt:{...receipt,logs:[eventLog]},confirmations:2})).status,'failed');assert.equal((await verifyObserved({record:rec,tx,receipt:{...receipt,status:'reverted'},confirmations:2})).status,'failed');});
+test('direct approved spender needs no transfer signature but still needs exact transfer evidence',async()=>{
+ const direct={...tx,input:makeInput('0x')};
+ assert.equal((await verifyObserved({record:rec,tx:direct,receipt,confirmations:1})).status,'confirming');
+ assert.equal((await verifyObserved({record:rec,tx:direct,receipt,confirmations:2})).status,'confirmed');
+ for(const altered of [{from:C},{to:C},{input:makeInput('0x',4000000n)},{input:makeInput('0x1234')}])assert.equal((await verifyObserved({record:rec,tx:{...direct,...altered},receipt,confirmations:2})).status,'failed');
+ assert.equal((await verifyObserved({record:rec,tx:direct,receipt:{...receipt,logs:[eventLog]},confirmations:2})).status,'failed');
+});
+test('direct successful transfer with changed nonce is explicitly marked executed',async()=>{
+ const wrongNonceEvent={...eventLog,data:encodeAbiParameters([{type:'address'},{type:'address'},{type:'address'},{type:'uint96'},{type:'uint16'}],[B,T,C,5000000n,4])};
+ const directTx={...tx,input:makeInput('0x')},mismatchedReceipt={...receipt,logs:[wrongNonceEvent,transferLog]};
+ assert.equal((await verifyObserved({record:rec,tx:directTx,receipt:mismatchedReceipt,confirmations:1})).status,'confirming');
+ const result=await verifyObserved({record:rec,tx:directTx,receipt:mismatchedReceipt,confirmations:2});
+ assert.equal(result.status,'executed_unmatched');assert.match(result.error,/Funds were sent; do not submit again/);
+});
+test('direct transfer rejects changed Safe, token, recipient, delegate, and reimbursement',async()=>{
+ const base=[A,T,C,5000000n,Z,0n,B,'0x'];
+ for(const [index,replacement] of [[0,C],[1,C],[2,A],[4,T],[5,1n],[6,A]]){
+  const args=[...base];args[index]=replacement;
+  const altered={...tx,input:encodeFunctionData({abi:MODULE_ABI,functionName:'executeAllowanceTransfer',args})};
+  assert.equal((await verifyObserved({record:rec,tx:altered,receipt,confirmations:2})).status,'failed');
+ }
+});
 test('only configured networks resolve',()=>{assert.equal(network(100).tokenSymbol,'USDC.e');assert.throws(()=>network(42161),/Unsupported/);});

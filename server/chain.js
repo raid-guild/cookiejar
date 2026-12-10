@@ -48,14 +48,19 @@ export async function verifyObserved({record,tx,receipt,confirmations=1}) {
   let call;
   try { call=decodeFunctionData({abi:MODULE_ABI,data:tx.input}); } catch { return {status:'failed',error:'Transaction call cannot be decoded'}; }
   const args=call.args||[];
-  if(call.functionName!=='executeAllowanceTransfer'||!eq(args[0],record.safe)||!eq(args[1],record.token)||!eq(args[2],record.recipient)||String(args[3])!==record.amount||!eq(args[4],ZERO)||args[5]!==0n||!eq(args[6],record.spender)||typeof args[7]!=='string'||!/^0x[0-9a-fA-F]{130}$/.test(args[7])) return {status:'failed',error:'Transaction call does not match signed record'};
-  try { if(!await verifyTypedData({address:record.spender,...typedTransfer(record),signature:args[7]})) return {status:'failed',error:'Transfer signature does not match signed record nonce'}; } catch { return {status:'failed',error:'Transfer signature is invalid'}; }
+  if(call.functionName!=='executeAllowanceTransfer'||!eq(args[0],record.safe)||!eq(args[1],record.token)||!eq(args[2],record.recipient)||String(args[3])!==record.amount||!eq(args[4],ZERO)||args[5]!==0n||!eq(args[6],record.spender)||typeof args[7]!=='string') return {status:'failed',error:'Transaction call does not match signed record'};
+  const direct=args[7]==='0x';
+  if(!direct){
+    if(!/^0x[0-9a-fA-F]{130}$/.test(args[7]))return {status:'failed',error:'Transaction transfer signature is malformed'};
+    try { if(!await verifyTypedData({address:record.spender,...typedTransfer(record),signature:args[7]})) return {status:'failed',error:'Transfer signature does not match signed record nonce'}; } catch { return {status:'failed',error:'Transfer signature is invalid'}; }
+  }
   if(receipt.status!=='success') return {status:'failed',error:'Transaction reverted'};
-  let moduleEvent=false,transferEvent=false;
+  let moduleEvent=false,wrongNonceEvent=false,transferEvent=false;
   for(const log of receipt.logs||[]) {
-    try { if(eq(log.address,record.module)) { const e=decodeEventLog({abi:MODULE_ABI,data:log.data,topics:log.topics}); if(e.eventName==='ExecuteAllowanceTransfer'&&eq(e.args.safe,record.safe)&&eq(e.args.delegate,record.spender)&&eq(e.args.token,record.token)&&eq(e.args.to,record.recipient)&&String(e.args.value)===record.amount&&String(e.args.nonce)===record.nonce) moduleEvent=true; } } catch {}
+    try { if(eq(log.address,record.module)) { const e=decodeEventLog({abi:MODULE_ABI,data:log.data,topics:log.topics}); if(e.eventName==='ExecuteAllowanceTransfer'&&eq(e.args.safe,record.safe)&&eq(e.args.delegate,record.spender)&&eq(e.args.token,record.token)&&eq(e.args.to,record.recipient)&&String(e.args.value)===record.amount){if(String(e.args.nonce)===record.nonce)moduleEvent=true;else wrongNonceEvent=true;} } } catch {}
     try { if(eq(log.address,record.token)) { const e=decodeEventLog({abi:ERC20_ABI,data:log.data,topics:log.topics}); if(e.eventName==='Transfer'&&eq(e.args.from,record.safe)&&eq(e.args.to,record.recipient)&&String(e.args.value)===record.amount) transferEvent=true; } } catch {}
   }
+  if(direct&&wrongNonceEvent&&!moduleEvent&&transferEvent)return confirmations>=2?{status:'executed_unmatched',error:'Transfer executed, but its allowance nonce differs from this signed reason. Funds were sent; do not submit again.'}:{status:'confirming'};
   if(!moduleEvent||!transferEvent) return {status:'failed',error:'Expected module and USDC transfer events were not both found'};
   return {status:confirmations>=2?'confirmed':'confirming'};
 }

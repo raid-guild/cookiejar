@@ -126,6 +126,7 @@ app.post('/api/records/:id/submit',requireSession,wrap(async(req,res)=>{
 }));
 app.post('/api/records/:id/refresh',requireSession,wrap(async(req,res)=>{
   const r=db.prepare('SELECT * FROM records WHERE id=? AND spender=?').get(req.params.id,req.account);if(!r)throw new Error('Record not found');
+  if(['confirmed','executed_unmatched'].includes(r.status))return res.json({status:r.status,error:r.error});
   if(!r.tx_hash)return res.json({status:r.status,error:r.error});
   let result;try{result=await verifyHash(r);}catch(e){result={status:'confirming',error:'Waiting for transaction data'};}
   db.prepare('UPDATE records SET status=?,error=?,confirmed_at=? WHERE id=?').run(result.status,result.error||null,result.status==='confirmed'?now():null,r.id);

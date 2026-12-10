@@ -40,7 +40,7 @@ For a 100 USDC/day policy, the Safe signers add each approved spender, select th
 
 The `/about` page links to a Gnosis Safe example. It is only a link; it is not automatically saved or configured. The `/about` walkthrough explains how signers can configure that or another Gnosis Safe; check its live module, allowance, and balance before spending.
 
-Reasons are required inside CookieJar, stored with a wallet signature, and verified against onchain transaction details. Someone can bypass the reason ledger by calling the Allowance Module directly. Direct module transfers are therefore outside CookieJar's recorded activity.
+Reasons are required inside CookieJar, stored with a wallet signature, and verified against onchain transaction details. Someone can bypass the reason ledger by calling the Allowance Module directly. Direct module transfers are therefore outside CookieJar's recorded activity. A payment uses one reason signature and one onchain transaction approval: the module accepts an empty transfer signature when the approved spender is the transaction caller. The reason records the allowance nonce at signing, but the direct transfer is not bound to that nonce. If another spend advances it before execution, CookieJar marks a successful matching transfer as **executed, record mismatch** and warns that funds were sent. Older transfers with a typed transfer signature remain verifiable.
 
 ## Checks
 
