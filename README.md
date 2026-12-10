@@ -88,7 +88,7 @@ The Safe Queue Service accepts anonymous API access with lower rate limits. For 
 
 ## Optional supporter pass
 
-The About page links to the canonical [CookieJar supporter pass](https://raidguild-commerce-production.up.railway.app/products/cookiejar-supporter-pass). This is an informational link only: CookieJar does not read payment state, issue claims, or display purchase/profile badges. Purchase is optional and never gates use.
+The About page links to the canonical [CookieJar supporter pass](https://store.raidguild.org/products/cookiejar-supporter-pass). This is an informational link only: CookieJar does not read payment state, issue claims, or display purchase/profile badges. Purchase is optional and never gates use.
 
 Future badge integration must keep two independent informational states:
 
