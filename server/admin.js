@@ -15,6 +15,7 @@ const MAX_DELEGATES=200,MAX_TOKENS=64,MAX_POLICIES=500,MAX_CHANGES=50,MAX_AMOUNT
 const eq=(a,b)=>String(a).toLowerCase()===String(b).toLowerCase();
 const low48=a=>BigInt(a)&((1n<<48n)-1n);
 const hasCode=code=>!!code&&code!=='0x';
+export const isEligibleSpenderCode=code=>code===undefined||code===null||code==='0x'||typeof code==='string'&&/^0xef0100[0-9a-f]{40}$/i.test(code);
 
 export async function readAdminState(chainId,safe,owner,{rpcClient=client(chainId)}={}){
  const n=network(chainId),s=address(safe),o=address(owner);
@@ -112,7 +113,7 @@ export async function prepareAdminBatch(state,changes,{codeAt=async a=>client(st
      const index=low48(spender);if(index===0n)throw new Error('Spender address has an unsupported zero delegate index');
      const prior=indexes.get(String(index));if(prior&&prior!==spender)throw new Error('Spender address collides with an existing delegate index');
      indexes.set(String(index),spender);
-     if(hasCode(await codeAt(spender)))throw new Error('New spender must be an EOA wallet, not a contract');
+     if(!isEligibleSpenderCode(await codeAt(spender)))throw new Error(`Unsupported contract code for spender ${spender}; use an EOA or EIP-7702 delegated EOA wallet`);
    }
    planned.push({kind:'set',spender,amountUnits:String(amount),newDelegate:!delegate});
  }

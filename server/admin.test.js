@@ -8,7 +8,7 @@ import {decodeAbiParameters,decodeFunctionData,encodeAbiParameters,parseAbiParam
 import {privateKeyToAccount} from 'viem/accounts';
 import {createApp} from './index.js';
 import {MODULE,network} from './config.js';
-import {ADMIN_MODULE_ABI,ADMIN_SAFE_ABI,AdminAccessError,adminFingerprint,prepareAdminBatch,readAdminState,safeBatchChecksum} from './admin.js';
+import {ADMIN_MODULE_ABI,ADMIN_SAFE_ABI,AdminAccessError,adminFingerprint,isEligibleSpenderCode,prepareAdminBatch,readAdminState,safeBatchChecksum} from './admin.js';
 
 const SAFE='0x1111111111111111111111111111111111111111',OWNER=privateKeyToAccount(`0x${'1'.repeat(64)}`),STRANGER=privateKeyToAccount(`0x${'2'.repeat(64)}`),A='0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabcd',B='0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',OTHER='0x5555555555555555555555555555555555555555',TOKEN=network(100).usdc,ORIGIN='http://127.0.0.1:5173';
 const uint48Params=parseAbiParameters('uint48');
@@ -52,7 +52,7 @@ test('batch rejects noops, bad amounts, duplicates, contracts and low48 collisio
  await assert.rejects(prepareAdminBatch(state,[{kind:'set',spender:A,amount:'0'}],{codeAt}),/positive/);
  await assert.rejects(prepareAdminBatch(state,[{kind:'set',spender:A,amount:'1.0000001'}],{codeAt}),/six decimals/);
  await assert.rejects(prepareAdminBatch(state,[{kind:'set',spender:A,amount:'2'},{kind:'revoke',spender:A}],{codeAt}),/Duplicate/);
- await assert.rejects(prepareAdminBatch(state,[{kind:'set',spender:B,amount:'2'}],{codeAt:async()=> '0x1234'}),/EOA/);
+ await assert.rejects(prepareAdminBatch(state,[{kind:'set',spender:B,amount:'2'}],{codeAt:async()=> '0x1234'}),new RegExp(`Unsupported contract code for spender ${B}`));
  const colliding=`0x${'b'.repeat(28)}${A.slice(-12)}`;
  assert.equal(BigInt(colliding)&((1n<<48n)-1n),BigInt(A)&((1n<<48n)-1n));
  await assert.rejects(prepareAdminBatch(state,[{kind:'set',spender:colliding,amount:'2'}],{codeAt}),/collides/);
@@ -60,6 +60,22 @@ test('batch rejects noops, bad amounts, duplicates, contracts and low48 collisio
  changed.delegates[0].policies[0].amountUnits='60000000';assert.notEqual(adminFingerprint(state),adminFingerprint(changed));
  const periodChanged={...state,delegates:[{...state.delegates[0],policies:[{...state.delegates[0].policies[0],periodMinutes:'720'},state.delegates[0].policies[1]]}]};assert.notEqual(adminFingerprint(state),adminFingerprint(periodChanged));
  assert.notEqual(adminFingerprint(state),adminFingerprint({...state,threshold:'2'}));
+});
+
+test('new spenders accept empty and exact EIP-7702 delegation code while rejecting contracts',async()=>{
+ const delegated='0xced608aa29bb92185d9b6340adcbfa263dae075b';
+ const plain='0x224aba5d489675a7bd3ce07786fada466b46fa0f';
+ const designation='0xEf010063c0c19a282a1b52b07dd5a65b58948a07dae32b';
+ for(const code of [undefined,null,'0x',designation])assert.equal(isEligibleSpenderCode(code),true);
+ for(const code of ['0x0','0x1234',designation.slice(0,-2),`${designation}00`,`0xef0200${'a'.repeat(40)}`,`0xef0101${'a'.repeat(40)}`])assert.equal(isEligibleSpenderCode(code),false);
+ const state=fixture({delegates:[]});
+ const {batch}=await prepareAdminBatch(state,[{kind:'set',spender:plain,amount:'50'},{kind:'set',spender:delegated,amount:'50'}],{codeAt:async spender=>spender===delegated?designation:'0x'});
+ assert.deepEqual(batch.transactions.map(x=>x.contractMethod.name),['enableModule','addDelegate','setAllowance','addDelegate','setAllowance']);
+ assert.equal(batch.transactions.length,5);
+ for(const tx of [batch.transactions[2],batch.transactions[4]]){
+  const call=decodeFunctionData({abi:ADMIN_MODULE_ABI,data:tx.data});
+  assert.equal(call.args[2],50000000n);assert.equal(call.args[3],1440);assert.equal(call.args[4],0);
+ }
 });
 
 test('disabled module can be enabled with a standard policy or by explicit owner action',async()=>{
