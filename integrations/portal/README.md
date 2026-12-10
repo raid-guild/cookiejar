@@ -1,6 +1,6 @@
 # Portal module registration
 
-Prepared registration: `module.json`. This file is a proposal, not evidence of a live registration. CookieJar was not present in Portal's public module projection when checked on December 10, 2026. The authenticated registry must also be checked for an existing unpublished or nonpublic record before creating one.
+CookieJar was registered on December 10, 2026 as a public external prototype with authentication disabled. The module record is ID 62 and its thumbnail is Media ID 382. The anonymous public catalog entry, canonical launch URL, and thumbnail were verified. `module.json` is the reusable registration payload; `registration.json` records the verified production registration. Check the authenticated registry before any future create to avoid duplicates.
 
 Canonical app URL: https://cookiejar.raidguild.org
 
@@ -32,3 +32,7 @@ Portal module records have one auth mode: changing the public record to `signed_
 - [Integration guide](https://github.com/raid-guild/portal/blob/staging/docs/external-module-integration-guide.md)
 - [Actual launch route](https://github.com/raid-guild/portal/blob/staging/src/app/%28frontend%29/api/modules/%5Bslug%5D/launch/route.ts)
 - [Ops skill](https://github.com/raid-guild/portal/blob/staging/.agents/skills/portal-ops-skill/SKILL.md)
+
+## Social preview
+
+CookieJar publishes Open Graph and Twitter large-image metadata referencing `https://cookiejar.raidguild.org/og-cookiejar.png`. The 1200x630 image and editable outlined SVG source are in `public/og-cookiejar.png` and `public/og-cookiejar.svg`. The Portal thumbnail uses the same reviewed artwork. No private wallet or payment data is included.

@@ -78,4 +78,4 @@ The Built by RaidGuild footer uses the unmodified official Moloch 800 crossed-sw
 
 ## Portal registration
 
-A public, no-auth Portal module registration is prepared in `integrations/portal/module.json`; it still needs an authorized Portal editor/admin automation account to publish. Optional profile-attribution findings and registration steps are in `integrations/portal/README.md`. Portal signup is not required to use CookieJar.
+CookieJar is registered as a public, no-auth prototype in Portal, with a thumbnail matching the app's 1200x630 unfurl image. Registration metadata is in `integrations/portal/registration.json`; the reusable payload is in `integrations/portal/module.json`. Optional profile-attribution findings and registration steps are in `integrations/portal/README.md`. Profile handoff is not enabled, and Portal signup is not required to use CookieJar.

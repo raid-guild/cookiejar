@@ -1,0 +1,17 @@
+{
+  "portalURL": "https://portal.raidguild.org",
+  "moduleID": 62,
+  "slug": "cookiejar",
+  "status": "prototype",
+  "visibility": "public",
+  "enabled": true,
+  "moduleKind": "external",
+  "authMode": "none",
+  "entryRoute": "https://cookiejar.raidguild.org",
+  "thumbnailMediaID": 382,
+  "thumbnailFilename": "cookiejar-og-cca389119818.png",
+  "thumbnailURL": "https://portal.raidguild.org/api/media/file/cookiejar-og-cca389119818-900x473.png?prefix=portal%2Fmedia",
+  "socialImageURL": "https://cookiejar.raidguild.org/og-cookiejar.png",
+  "socialImageSHA256": "cca38911981875d74d2af25f7a270dc29afe2350ce5403028edfebb81cda5af6",
+  "verifiedAt": "2026-12-10T16:07:04.121Z"
+}
