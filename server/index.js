@@ -44,7 +44,6 @@ function requireSession(req,res,next){const s=session(req);if(!s)return res.stat
 function wrap(fn){return (req,res,next)=>Promise.resolve(fn(req,res)).catch(next);}
 app.get('/api/networks',(_,res)=>res.json({networks:Object.entries(NETWORKS).map(([id,n])=>({chainId:Number(id),name:n.name,explorer:n.explorer,usdc:n.usdc,tokenSymbol:n.tokenSymbol,module:MODULE}))}));
 app.get('/api/public/jar',wrap(async(req,res)=>{const data=await publicJarReader.balance(req.query.chainId,req.query.safe);res.setHeader('Cache-Control','public, max-age=15');res.json(data);}));
-app.get('/api/public/jar/activity',wrap(async(req,res)=>{const data=await publicJarReader.activity(req.query.chainId,req.query.safe);res.setHeader('Cache-Control','public, max-age=15');res.json(data);}));
 app.get('/api/health',(_,res)=>{try{db.prepare('SELECT 1').get();res.json({ok:true});}catch{res.status(503).json({ok:false});}});
 app.get('/api/session',(req,res)=>res.json({account:session(req)?.account||null}));
 app.post('/api/auth/challenge',wrap(async(req,res)=>{prune();const ip=req.ip||'unknown',current=attempts.get(ip),time=now();if(current&&current.until>time&&current.count>=30)return res.status(429).json({error:'Too many sign-in requests; try again shortly'});if(attempts.size>5000)attempts.clear();attempts.set(ip,current&&current.until>time?{count:current.count+1,until:current.until}:{count:1,until:time+300000});const account=address(req.body?.account),id=randomUUID(),message=`CookieJar sign-in\nOrigin: ${origin}\nAccount: ${account}\nNonce: ${id}\nExpires: ${new Date(now()+300000).toISOString()}`;db.prepare('INSERT INTO challenges VALUES(?,?,?,?)').run(id,account,message,now()+300000);res.json({id,message});}));
@@ -135,11 +134,22 @@ app.post('/api/records/:id/refresh',requireSession,wrap(async(req,res)=>{
   db.prepare('UPDATE records SET status=?,error=?,confirmed_at=? WHERE id=?').run(result.status,result.error||null,result.status==='confirmed'?now():null,r.id);
   res.json(result);
 }));
-app.get('/api/history',requireSession,wrap(async(req,res)=>{
-  const chainId=network(req.query.chainId).chainId,safe=address(req.query.safe);
-  let owner=false;try{owner=await isOwner(chainId,safe,req.account);}catch{}
-  const rows=owner?db.prepare('SELECT id,chain_id,safe_address,spender,recipient,amount_units,reason,status,tx_hash,error,created_at FROM records WHERE chain_id=? AND safe_address=? ORDER BY created_at DESC LIMIT 100').all(chainId,safe):db.prepare('SELECT id,chain_id,safe_address,spender,recipient,amount_units,reason,status,tx_hash,error,created_at FROM records WHERE chain_id=? AND safe_address=? AND spender=? ORDER BY created_at DESC LIMIT 100').all(chainId,safe,req.account);
-  res.json({owner,records:rows});
+app.get('/api/history',wrap(async(req,res)=>{
+  res.setHeader('Cache-Control','private, no-store');
+  res.vary('Cookie');
+  const chainId=network(req.query.chainId).chainId,safe=address(req.query.safe),viewer=session(req)?.account||null;
+  let owner=false,approved=false;
+  if(viewer){
+    try{owner=await isOwner(chainId,safe,viewer)===true;}catch{}
+    if(!owner){
+      try{const state=await inspect(chainId,safe,viewer);approved=state.delegateRegistered===true&&BigInt(state.limit)>0n;}catch{}
+    }
+  }
+  const rows=db.prepare('SELECT id,chain_id,safe_address,spender,recipient,amount_units,reason,status,tx_hash,created_at FROM records WHERE chain_id=? AND safe_address=? AND (tx_hash IS NOT NULL OR ?=1 OR (?=1 AND spender=?)) ORDER BY created_at DESC LIMIT 100').all(chainId,safe,owner?1:0,approved?1:0,viewer||'');
+  res.json({viewer,owner,records:rows.map(row=>{
+    const reasonVisible=owner||(approved&&row.spender===viewer);
+    return {id:row.id,chain_id:row.chain_id,safe_address:row.safe_address,spender:row.spender,recipient:row.recipient,amount_units:row.amount_units,status:row.status,tx_hash:row.tx_hash,created_at:row.created_at,reason:reasonVisible?row.reason:null,reasonVisible};
+  })});
 }));
 app.use('/api',(req,res)=>res.status(404).json({error:'API route not found'}));
 if(staticDirectory){
