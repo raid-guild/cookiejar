@@ -8,6 +8,7 @@ import { verifyMessage, parseUnits, isHex } from 'viem';
 import { NETWORKS, MODULE, address, network } from './config.js';
 import { inspect as inspectChain, isOwner as isOwnerChain, verifyHash as verifyHashChain } from './chain.js';
 import { readAdminState, prepareAdminBatch, AdminAccessError } from './admin.js';
+import { createPublicJarReader } from './publicJar.js';
 import { buildQueuedTransaction, getNextNonce, getQueuedHash, matchesQueueTransaction, queueRequest, queueUrl, verifyQueueSignature } from './queue.js';
 
 function checkedOrigin(value){
@@ -16,7 +17,7 @@ function checkedOrigin(value){
   if(url.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(url.hostname))throw new Error('Nonlocal APP_ORIGIN requires HTTPS');
   return url;
 }
-export function createApp({databasePath=resolve('data/spend.sqlite'), origin=process.env.APP_ORIGIN||'http://127.0.0.1:5173', staticDirectory=null, inspectFn=inspectChain, isOwnerFn=isOwnerChain, verifyHashFn=verifyHashChain, adminReadFn=readAdminState, adminPrepareFn=prepareAdminBatch, queueBuildFn=buildQueuedTransaction, queueNextNonceFn=getNextNonce, queueGetFn=getQueuedHash, queuePostFn=queueRequest}={}) {
+export function createApp({databasePath=resolve('data/spend.sqlite'), origin=process.env.APP_ORIGIN||'http://127.0.0.1:5173', staticDirectory=null, inspectFn=inspectChain, isOwnerFn=isOwnerChain, verifyHashFn=verifyHashChain, adminReadFn=readAdminState, adminPrepareFn=prepareAdminBatch, queueBuildFn=buildQueuedTransaction, queueNextNonceFn=getNextNonce, queueGetFn=getQueuedHash, queuePostFn=queueRequest, publicJarReader=createPublicJarReader()}={}) {
 const originUrl=checkedOrigin(origin);
 const app=express(), inspect=inspectFn, isOwner=isOwnerFn, verifyHash=verifyHashFn;
 mkdirSync(dirname(databasePath),{recursive:true});
@@ -42,6 +43,8 @@ function session(req){const token=(req.headers.cookie||'').split(';').map(x=>x.t
 function requireSession(req,res,next){const s=session(req);if(!s)return res.status(401).json({error:'Connect and sign in with your wallet'});req.account=s.account;next();}
 function wrap(fn){return (req,res,next)=>Promise.resolve(fn(req,res)).catch(next);}
 app.get('/api/networks',(_,res)=>res.json({networks:Object.entries(NETWORKS).map(([id,n])=>({chainId:Number(id),name:n.name,explorer:n.explorer,usdc:n.usdc,tokenSymbol:n.tokenSymbol,module:MODULE}))}));
+app.get('/api/public/jar',wrap(async(req,res)=>{const data=await publicJarReader.balance(req.query.chainId,req.query.safe);res.setHeader('Cache-Control','public, max-age=15');res.json(data);}));
+app.get('/api/public/jar/activity',wrap(async(req,res)=>{const data=await publicJarReader.activity(req.query.chainId,req.query.safe);res.setHeader('Cache-Control','public, max-age=15');res.json(data);}));
 app.get('/api/health',(_,res)=>{try{db.prepare('SELECT 1').get();res.json({ok:true});}catch{res.status(503).json({ok:false});}});
 app.get('/api/session',(req,res)=>res.json({account:session(req)?.account||null}));
 app.post('/api/auth/challenge',wrap(async(req,res)=>{prune();const ip=req.ip||'unknown',current=attempts.get(ip),time=now();if(current&&current.until>time&&current.count>=30)return res.status(429).json({error:'Too many sign-in requests; try again shortly'});if(attempts.size>5000)attempts.clear();attempts.set(ip,current&&current.until>time?{count:current.count+1,until:current.until}:{count:1,until:time+300000});const account=address(req.body?.account),id=randomUUID(),message=`CookieJar sign-in\nOrigin: ${origin}\nAccount: ${account}\nNonce: ${id}\nExpires: ${new Date(now()+300000).toISOString()}`;db.prepare('INSERT INTO challenges VALUES(?,?,?,?)').run(id,account,message,now()+300000);res.json({id,message});}));

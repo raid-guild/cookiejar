@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { privateKeyToAccount } from 'viem/accounts';
 import { createApp } from './index.js';
 import { MODULE, network } from './config.js';
+import { createPublicJarReader } from './publicJar.js';
 const ORIGIN='http://127.0.0.1:5173',SAFE='0x1111111111111111111111111111111111111111',TO='0x3333333333333333333333333333333333333333',HASH='0x'+'a'.repeat(64);
 const a=privateKeyToAccount('0x'+'1'.repeat(64)),b=privateKeyToAccount('0x'+'2'.repeat(64)),owner=privateKeyToAccount('0x'+'3'.repeat(64));
 function setup(inspectFn){const dir=mkdtempSync(join(tmpdir(),'cookiejar-test-'));const mockInspect=async(id,safe,delegate)=>({chainId:id,safe,spender:delegate,token:network(id).usdc,module:MODULE,delegateRegistered:true,remaining:'100000000',balance:'100000000',nonce:'3'});const {app,db}=createApp({databasePath:join(dir,'db.sqlite'),origin:ORIGIN,inspectFn:inspectFn||mockInspect,isOwnerFn:async(id,safe,account)=>account===owner.address.toLowerCase(),verifyHashFn:async()=>({status:'confirmed'})});return {app,db,cleanup:()=>{db.close();rmSync(dir,{recursive:true,force:true});}};}
@@ -61,4 +62,23 @@ test('unapproved wallet can read jar balance but not spend or see another wallet
   assert.equal((await request(app).get(`/api/allowance?chainId=1&safe=${SAFE}`)).status,401);
   assert.equal((await request(app).get(`/api/history?chainId=1&safe=${SAFE}`)).status,401);
  }finally{cleanup();}
+});
+
+test('anonymous public jar endpoints expose only onchain fields, never private reasons',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'cookiejar-public-test-'));
+ const rpc={getCode:async()=> '0x01',readContract:async({functionName})=>functionName==='getOwners'?[SAFE]:functionName==='decimals'?6:123000000n,getBlockNumber:async()=>10n,getLogs:async({args})=>args.from?[{address:network(100).usdc,args:{from:SAFE,to:TO,value:1000000n},transactionHash:HASH,logIndex:0n,blockNumber:10n}]:[]};
+ const publicJarReader=createPublicJarReader({rpcFor:()=>rpc});
+ const {app,db}=createApp({databasePath:join(dir,'db.sqlite'),origin:ORIGIN,publicJarReader,inspectFn:async(id,safe,spender)=>({chainId:id,safe,spender,token:network(id).usdc,module:MODULE,delegateRegistered:true,remaining:'100000000',balance:'123000000',nonce:'3'}),isOwnerFn:async()=>false});
+ try{
+  const cookie=await login(app,a);await record(app,a,cookie);
+  const publicBalance=await request(app).get(`/api/public/jar?chainId=100&safe=${SAFE}`);
+  const publicActivity=await request(app).get(`/api/public/jar/activity?chainId=100&safe=${SAFE}`);
+  assert.equal(publicBalance.status,200);assert.equal(publicActivity.status,200);
+  assert.deepEqual(Object.keys(publicBalance.body).sort(),['chainId','network','safe','token','tokenSymbol','decimals','balance','explorer','fetchedAt'].sort());
+  assert.deepEqual(Object.keys(publicActivity.body).sort(),['chainId','network','safe','token','tokenSymbol','transfers','scannedFrom','scannedTo','partial','scanError','windowStart','limited','explorerUrl','fetchedAt'].sort());
+  assert.equal(publicActivity.body.transfers.length,1);assert.equal(publicActivity.body.transfers[0].from,SAFE);assert.equal(publicActivity.body.transfers[0].to,TO);
+  for(const body of [publicBalance.body,publicActivity.body]){const text=JSON.stringify(body);assert(!text.includes('Payroll reimbursement'));assert(!text.includes('signature'));assert(!text.includes('recordId'));assert(!text.includes('spender'));}
+  assert.equal((await request(app).get(`/api/history?chainId=100&safe=${SAFE}`)).status,401);
+  assert.equal((await request(app).get(`/api/allowance?chainId=100&safe=${SAFE}`)).status,401);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });

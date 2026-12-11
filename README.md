@@ -96,3 +96,9 @@ Future badge integration must keep two independent informational states:
 - **CookieJar supporter:** active, claimed purchase, verified through a bounded, authenticated Commerce status contract. Invalidate cached state on refunds or claim changes; remove the badge after refund or loss of the active claim.
 
 Neither badge changes Safe permissions, voting, or CookieJar functionality. Acceptance: guests can use CookieJar without purchase; an opted-in verified profile can show its Portal badge without buying; an active claimed purchase can show the supporter badge independently. These badge features are not active yet.
+
+## Public jar links
+
+A shared `/jar/<network>/<safe>` link shows the configured six-decimal token balance and a recent, bounded view of onchain transfers into and out of the Safe without wallet sign-in. Transfer rows show the public sender and recipient addresses, amount, block, and explorer link. Gnosis and Base scan at most 20,000 recent blocks; Ethereum and Optimism scan at most 10,000, in 5,000-block RPC chunks and at most 20 transfers. The UI reports the scanned range, partial results, and read failures. Public reads use a 30-second in-memory cache (7 seconds for failures), with four concurrent reads and a 40-miss-per-minute budget per server instance. Older activity remains available in Safe's explorer; this is not a full historical index.
+
+CookieJar's signed reasons, records, wallet-specific allowances, and personal saved jar names retain their existing wallet permissions. The public endpoints use only configured token contracts and public chain data; they do not read the SQLite records table. An unconnected visitor cannot spend. The Safe's own blockchain transfers are publicly visible regardless of whether CookieJar recorded a reason.
